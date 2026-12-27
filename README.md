@@ -172,6 +172,9 @@ Dashboard options: `streamkit dashboard --host 127.0.0.1 --port 8765` serves the
 - [OBS configuration](docs/guides/obs-configuration.md)
 - [Smartphone encoder setup](docs/guides/smartphone-encoder.md)
 - [Troubleshooting connection problems](docs/guides/troubleshooting.md)
+- [Ingest URL reference](docs/ingest-urls.md)
+- [Bitrate preset reference](docs/presets.md)
+- [Watchdog heartbeat reference](docs/watchdog.md)
 
 `streamkit parse` prints raw URL parts, including the stream key. Use `streamkit mask` before you share URLs publicly.
 
