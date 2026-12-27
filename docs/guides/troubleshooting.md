@@ -43,6 +43,85 @@ Remote deployments (home server, VPS, hybrid) report server availability as skip
 - Use the full URL with `streamid=publish:STREAM_KEY` and a latency value, for example `latency=120`.
 - Test with a real encoder stream and check the MediaMTX path list.
 
+## CLI input, preset and watchdog errors
+
+The offline commands do not verify a connection to a relay or OBS. If you
+see `error: ...` or a warning before you have even tried streaming, check
+the input first.
+
+| Symptom | What to check |
+| --- | --- |
+| Ingest URL is rejected | Check the scheme, host, port and target in the [ingest URL validation examples](../ingest-urls.md#validation-errors). The parser's default SRT port is not the generated relay's listening port. |
+| SRT mode or latency is invalid | Check the [SRT and SRTLA parameters](../ingest-urls.md#srt-and-srtla-parameters). The mode describes the connection role, not the encoder or relay's actual settings. |
+| Recommended bitrate exceeds the ceiling or leaves little headroom | See [ceiling warnings](../presets.md#ceiling-warnings). The ceiling is a warning threshold, not a bitrate cap that changes the selected preset or encoder. |
+| Watchdog reports an invalid timestamp or status | Check the [heartbeat input format](../watchdog.md#input-records) and [invalid-input examples](../watchdog.md#invalid-input). Timestamps must not go backwards; use the documented status values. A late error can follow earlier action lines. |
+| Watchdog emits no BRB action | Compare the input timestamps against the [drop and recovery examples](../watchdog.md#normal-drop-and-recovery). Time advances with heartbeat records, not the wall clock; the CLI prints decisions, not OBS commands. |
+
+A successful parse does not prove connectivity or authentication. Before
+sharing output, see [masking before sharing](../ingest-urls.md#masking-before-sharing).
+Plain `parse` includes the unmasked target; current main supports `parse --mask`,
+while the v0.3.0-alpha binaries offer `mask` instead. Masking is partial:
+review even masked output for visible host, application name, suffixes and
+other values. Keep the original URLs, keys and raw error messages private.
+
+## Dashboard does not start, or the port is already in use
+
+The dashboard defaults to `127.0.0.1:8765`. If startup fails, read the reason
+after `error: cannot start dashboard on ...`. An address-already-in-use
+message means the selected address/port is occupied; other startup errors
+can use the same prefix.
+
+- If your dashboard is already running, open its existing local URL or stop
+  your own instance normally before starting another.
+- To use a different free local port, add `--host 127.0.0.1 --port 8766` to your
+  dashboard command and open `http://127.0.0.1:8766/` instead. Choose another
+  port if 8766 is also occupied.
+- This is a dashboard port, not the RTMP/SRT listener or MediaMTX API port.
+  Do not change relay settings or expose the dashboard publicly to solve a
+  local port conflict.
+
+For the available options, run from the repository root:
+
+```sh
+python -m streamkit dashboard --help
+```
+
+### Optional: reproduce a port conflict without your own setup
+
+Run the following as a Python script from the repository root in a disposable
+test environment with no dashboard token configured. It reserves a temporary
+loopback port and gives the dashboard subprocess four temporary state/config
+paths. No real relay, OBS instance, browser or stream is needed.
+
+```python
+import socket
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+with tempfile.TemporaryDirectory() as folder, socket.socket() as occupied:
+    base = Path(folder)
+    occupied.bind(("127.0.0.1", 0))
+    occupied.listen(1)
+    port = occupied.getsockname()[1]
+    command = [sys.executable, "-m", "streamkit", "dashboard",
+               "--host", "127.0.0.1", "--port", str(port)]
+    for name in ("registry", "alert", "setup", "state"):
+        command += [f"--{name}-path", str(base / f"{name}.json")]
+    result = subprocess.run(command, capture_output=True, text=True, timeout=10)
+    print("exit:", result.returncode)
+    print("stdout empty:", not result.stdout)
+    print(result.stderr.strip())
+```
+
+Expected on the verified Linux runner: `exit: 2`, `stdout empty: True`,
+followed by an error starting with
+`error: cannot start dashboard on 127.0.0.1:` and the address-in-use reason.
+The chosen port and operating-system error wording vary. The temporary socket
+and folder are cleaned up when the script ends. This check was run on Linux;
+it does not establish dashboard serving, browser rendering or live monitoring.
+
 ## OBS WebSocket problems
 
 | Error code | Likely cause | Fix |
@@ -57,6 +136,39 @@ Remote deployments (home server, VPS, hybrid) report server availability as skip
 | `connection_closed` | OBS closed the connection during the test. | Retry; check OBS logs if it repeats. |
 
 The probe never includes the OBS password in its response.
+
+## Dashboard shows data but cannot switch the OBS scene
+
+The local dashboard can display measured relay data when the MediaMTX API is
+reachable, and can probe OBS and discover scenes. Unavailable measurements
+do not mean the bitrate is zero. Live OBS scene switching and remote encoder
+start/stop are not implemented: BRB/Live automation overrides save and
+synchronize local state, rather than sending a scene-switch command to OBS.
+See [OBS configuration](obs-configuration.md#4-map-scenes-for-automation).
+
+## BRB text source missing after import
+
+The BRB generator writes an OBS scene collection JSON, not a live scene
+switch. From the repository root, this fictional example prints a collection
+with `Live` and `BRB` scenes:
+
+```sh
+python -m streamkit brb --text "Back soon"
+```
+
+The `BRB Text` source uses ID `text_gdiplus_v2` (Windows). If the text source
+does not load in your OBS version on macOS or Linux, the library allows an
+alternate ID, `text_ft2_source_v2`. The CLI does not expose a text-source-ID
+option. This offline example prints JSON with the alternate ID:
+
+```sh
+python -c "import json; from streamkit.obs import brb_scene_collection; print(json.dumps(brb_scene_collection(text='Back soon', text_source_id='text_ft2_source_v2'), indent=2))"
+```
+
+Save the generated JSON to a new file if you intend to import it via **Scene
+Collection → Import**. Check the result in your OBS version, and recreate the
+text source in OBS if necessary. The JSON and source IDs can be checked
+offline; actual import and rendering in OBS on any OS were not tested here.
 
 ## Phone or encoder cannot connect
 
@@ -99,6 +211,7 @@ Do not share:
 - output of `streamkit setup show --reveal`
 - screenshots showing a revealed stream key or password
 - raw `/v3/paths/list` responses from MediaMTX
+- unmasked ingest output, raw URL diagnostics or unreviewed masked output
 
 ## Reset or edit setup
 
